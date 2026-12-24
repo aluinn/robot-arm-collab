@@ -289,6 +289,7 @@ export class UI {
   _buildHint() {
     const hint = el('aside', 'glass hint');
     hint.innerHTML = `
+      <div class="hrow">
       <div class="hcol" data-mode="cartesian">
         <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>Move on table</span></div>
         <div><kbd>R</kbd><kbd>F</kbd><span>Raise / lower</span></div>
@@ -314,9 +315,35 @@ export class UI {
         <div><kbd>T</kbd><span>Replay trail</span></div>
         <div><kbd>H</kbd><span>Clean mode</span></div>
         <div><kbd>Esc</kbd><span>Cancel Auto-Build</span></div>
+      </div>
+      </div>
+      <div class="hrow pads">
+        <div class="hcol" data-mode="cartesian">
+          <div><kbd data-pad="left">L stick</kbd><span>Move on table</span></div>
+          <div><kbd data-pad="right">R stick</kbd><span>Raise / lower, rotate</span></div>
+          <div><kbd data-btn="4">LB</kbd><kbd data-btn="5">RB</kbd><span>Fine motion</span></div>
+        </div>
+        <div class="hcol">
+          <div><kbd data-btn="0">A</kbd><span>Open / close gripper</span></div>
+          <div><kbd data-btn="1">B</kbd><span>Cancel Auto-Build</span></div>
+          <div><kbd data-btn="2">X</kbd><span>Autopilot / pause</span></div>
+        </div>
+        <div class="hcol">
+          <div><kbd data-btn="3">Y</kbd><span>Cartesian / Joints</span></div>
+          <div><kbd data-btn="9">Menu</kbd><span>Record / stop</span></div>
+          <div><kbd data-btn="8">View</kbd><span>Hold: reset scene</span></div>
+        </div>
+        <div class="hcol">
+          <div><kbd data-btn="6">LT</kbd><span>+ R stick: orbit camera</span></div>
+          <div><kbd data-btn="14">\u25c0</kbd><kbd data-btn="12">\u25b2</kbd><kbd data-btn="15">\u25b6</kbd><span>Camera presets</span></div>
+          <div><kbd data-btn="13">\u25bc</kbd><span>Clean mode</span></div>
+        </div>
       </div>`;
     this.root.append(hint);
     this.hint = hint;
+    this.padBtns = [...hint.querySelectorAll('[data-btn]')].map((k) => ({ k, i: Number(k.getAttribute('data-btn')) }));
+    this.padLeft = hint.querySelector('[data-pad=left]');
+    this.padRight = hint.querySelector('[data-pad=right]');
   }
 
   _buildSuccess() {
@@ -343,6 +370,18 @@ export class UI {
     this.btnJoint.classList.toggle('on', joints);
     this.panel.classList.toggle('live', joints);
     this.hint.classList.toggle('joints', joints);
+  }
+
+  /** Show the controller mapping below the keys, only while a controller is connected. */
+  setPad(on) { this.hint.classList.toggle('has-pad', on); }
+
+  /** Light up the hint keys that are pressed on the controller. */
+  updatePad(pad) {
+    if (!pad.connected) return;
+    for (const { k, i } of this.padBtns) setClass(k, 'down', !!pad.held[i]);
+    const s = pad.sticks;
+    setClass(this.padLeft, 'down', s.fwd !== 0 || s.side !== 0);
+    setClass(this.padRight, 'down', s.lift !== 0 || s.yaw !== 0 || pad.look.x !== 0 || pad.look.y !== 0);
   }
 
   setOrbit(on) { this.btnOrbit.classList.toggle('active', on); }

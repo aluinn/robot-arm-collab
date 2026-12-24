@@ -4,13 +4,15 @@ import { ARM } from './config.js';
 const SPEED = { move: 0.5, lift: 0.4, yaw: 2.0 };
 const FINE = 0.25;
 const EASE = 0.09;   // seconds
+const unit = (v) => Math.min(1, Math.max(-1, v));
 
-/** Keyboard handling. Cartesian motion is camera-relative so W always means "away from the viewer". */
+/** Keyboard handling, plus the sticks of a gamepad if one is given. Cartesian motion is camera-relative so W always means "away from the viewer". */
 export class Input {
-  constructor({ arm, camera, actions }) {
+  constructor({ arm, camera, actions, pad = null }) {
     this.arm = arm;
     this.camera = camera;
     this.actions = actions;
+    this.pad = pad;          // GamepadInput, polled once per frame by main.js
     this.keys = new Set();
     this.gripOpen = true;
     this._f = new THREE.Vector3();
@@ -58,7 +60,7 @@ export class Input {
 
   isDown(code) { return this.keys.has(code); }
 
-  get fine() { return this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'); }
+  get fine() { return this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || (this.pad !== null && this.pad.fine); }
 
   update(dt) {
     const arm = this.arm;
@@ -75,6 +77,13 @@ export class Input {
     if (this.isDown('KeyF')) lift -= 1;
     if (this.isDown('KeyE')) yaw += 1;
     if (this.isDown('KeyQ')) yaw -= 1;
+    if (this.pad) {
+      const s = this.pad.sticks;
+      fwd = unit(fwd + s.fwd);
+      side = unit(side + s.side);
+      lift = unit(lift + s.lift);
+      yaw = unit(yaw + s.yaw);
+    }
 
     // Ease toward the commanded direction: a soft start and a short glide to a stop.
     const v = this.v;

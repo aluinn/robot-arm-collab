@@ -6,6 +6,9 @@
   "type": "module",
   "license": "MIT",
   "author": "Aluinn McDonald",
+  "contributors": [
+    "Luca Barbieri (https://github.com/Lucabrbi)"
+  ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aluinn/robot-arm.git"

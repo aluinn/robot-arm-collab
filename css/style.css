@@ -144,7 +144,12 @@ kbd { font: 10px/1 ui-monospace, "SF Mono", Menlo, monospace; color: var(--ink);
 .sbtns .rb { padding: 7px 16px; }
 
 /* ---- hint ---- */
-.hint { left: 50%; bottom: 16px; translate: -50% 0; display: flex; gap: 22px; padding: 12px 18px; max-width: calc(100vw - 32px); }
+.hint { left: 50%; bottom: 16px; translate: -50% 0; padding: 12px 18px; max-width: calc(100vw - 32px); }
+.hrow { display: flex; gap: 22px; }
+.pads { display: none; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.hint.has-pad .pads { display: flex; }
+.pads kbd { transition: background 0.1s; }
+.pads kbd.down { background: var(--accent); }
 .hint.hidden { opacity: 0; pointer-events: none; transform: translateY(8px); }
 .hcol { display: grid; gap: 7px; }
 .hcol div { display: flex; align-items: center; white-space: nowrap; }

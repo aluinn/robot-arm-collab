@@ -133,6 +133,8 @@ const PRESETS = {
   hero: { pos: [2.1, 1.35, 1.75], target: [0.0, 0.28, 0.4] },
 };
 
+const ORBIT_SPEED = 1.9;   // rad/s at full stick
+
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
@@ -173,6 +175,16 @@ class CameraRig {
     this._dur = duration;
     this.tweening = true;
     this._set(name);
+  }
+
+  /** Orbit around the target by stick amount x seconds. Like dragging, it cancels the preset. */
+  orbit(right, up) {
+    this._interrupt();
+    const c = this.controls, s = this._s;
+    s.setFromVector3(this._v.copy(this.camera.position).sub(c.target));
+    s.theta += right * ORBIT_SPEED;
+    s.phi = Math.min(c.maxPolarAngle, Math.max(c.minPolarAngle, s.phi - up * ORBIT_SPEED * 0.7));
+    this.camera.position.setFromSpherical(s).add(c.target);
   }
 
   update(dt) {

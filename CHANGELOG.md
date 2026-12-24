@@ -7,6 +7,7 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Gamepad support (Xbox layout): analog sticks, gripper, fine motion, recording, replay, camera and reset, alongside the keyboard. Includes rumble, a camera stick (`LT` + right stick) and live button hints.
 - Open-source project scaffolding: contributing guide, code of conduct, security policy, roadmap, issue and PR templates, Dependabot config.
 - `docs/` with architecture notes, usage reference, performance measurements and issue drafts.
 - Dev tooling: dependency-free dev server, ESLint, TypeScript `checkJs`, unit tests, a Playwright smoke test, CI and CodeQL workflows, and a GitHub Pages workflow.

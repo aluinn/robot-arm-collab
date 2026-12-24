@@ -27,6 +27,33 @@ Full reference for controls and features. Back to the [README](../README.md).
 
 In **Joints** mode the panel sliders drive each joint and the gripper directly.
 
+### Controller
+
+Any controller the browser reports with the *standard* mapping works; names below are for an Xbox controller. Browsers hide a controller until you click the page and press a button. The keyboard keeps working, and both can be used together.
+
+| Input | Action |
+| --- | --- |
+| Left stick | Move the gripper target across the table (relative to the camera, up = away from you) |
+| Right stick up / down | Raise / lower the target |
+| Right stick left / right | Rotate the wrist (right = `E`) |
+| `A` | Open / close the gripper |
+| `LB` or `RB` (hold) | Fine, slow movement |
+| `LT` (hold) + right stick | Orbit the camera instead of moving the arm |
+| `B` | Cancel Auto-Build |
+| `X` | Autopilot; pause / resume while replaying |
+| `Y` | Switch between Cartesian and Joints mode |
+| Menu | Start / stop recording |
+| View (hold 0.5 s) | Reset the whole scene |
+| D-pad left / up / right | Camera presets: Front, Top, Hero |
+| D-pad down | Clean mode |
+
+- The sticks are analog: half way is about half speed. They have a dead zone of 15% in the middle.
+- In **Joints** mode the sticks do not move the arm, like the movement keys.
+- The controller vibrates briefly when you grab or release a block, if the browser supports it.
+- While a controller is connected, its mapping is added to the on-screen hint and pressed buttons light up.
+- The arm stops if the controller disconnects or the page loses focus.
+- If you see "Controller not supported", the browser does not know the controller's layout. Its buttons are not guessed.
+
 ### Feel and feedback
 
 - **Easing:** keyboard motion accelerates and glides to a stop; joints and the gripper use critically damped springs.

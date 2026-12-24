@@ -4,6 +4,7 @@ import { createScene, makeBlob } from './scene.js';
 import { Arm } from './arm.js';
 import { Physics, makeBlockSpecs } from './physics.js';
 import { Input } from './input.js';
+import { GamepadInput } from './gamepad.js';
 import { UI } from './ui.js';
 import { Sound } from './audio.js';
 import { analyzeStacks } from './stacks.js';
@@ -112,8 +113,10 @@ const build = new AutoBuild(arm, physics);
 const buildGhost = new Ghost(scene);
 let buildKey = null;
 let muted = false;   // true while scrubbing, so fast-forwarded events stay silent
-physics.onGrasp = (b) => { b.flash = 1; if (!muted) sound.grip(); };
-physics.onRelease = () => { if (!muted) sound.place(); };
+physics.onGrasp = (b) => { b.flash = 1; if (!muted) { sound.grip(); feel(0.7, 70); } };
+physics.onRelease = () => { if (!muted) { sound.place(); feel(0.35, 45); } };
+// Controller vibration, only for what the user does (not for replays or Auto-Build).
+const feel = (strength, ms) => { if (!actions.isLocked()) pad.rumble(strength, ms); };
 rig.onChange = (name) => ui.setPreset(name);
 
 // ----- UI + input -----
@@ -266,13 +269,32 @@ const ui = new UI({ root: document.getElementById('ui'), arm, rec, actions });
 ui.setTrail(true);
 ui.setPreset('hero');
 ui.chalMsg('Build the ghost shape with the blocks.');
-const input = new Input({ arm, camera, actions });
+// ----- gamepad -----
+const pad = new GamepadInput({
+  onAction(name) {
+    if (name === 'gripper') input.toggleGripper();
+    else if (name === 'front' || name === 'top' || name === 'hero') actions.setPreset(name);
+    else actions[name]();
+  },
+  onConnect() { ui.setPad(true); ui.notify('Controller connected', 'ok'); },
+  onDisconnect() { ui.setPad(false); ui.notify('Controller disconnected', 'warn'); },
+  onUnsupported() { ui.notify('Controller not supported: the browser does not know its button layout', 'warn'); },
+});
+window.addEventListener('blur', () => pad.clear());
+const NO_PADS = [];
+function pollPad(dt) {
+  pad.poll(navigator.getGamepads ? navigator.getGamepads() : NO_PADS, performance.now(), document.hasFocus());
+  if (pad.look.x || pad.look.y) rig.orbit(pad.look.x * dt, pad.look.y * dt);
+  ui.updatePad(pad);
+}
+
+const input = new Input({ arm, camera, actions, pad });
 ui.setHint(true);
 // No keyboard on touch devices: start with the slider panel driving the arm.
 if (window.matchMedia('(pointer: coarse)').matches) actions.setMode('joints');
 
 // @ts-expect-error untyped JS (checkJs): array spread / ad-hoc property
-if (new URLSearchParams(location.search).has('debug')) window.__app = { structures: STRUCTURES, site: SITE, build, buildGhost, renderer, arm, physics, input, camera, controls, scene, THREE, rec, actions, challenge, sound, rig, analyzeStacks, simStep: () => simStep(), restoreScene, captureScene, home };
+if (new URLSearchParams(location.search).has('debug')) window.__app = { structures: STRUCTURES, site: SITE, build, buildGhost, renderer, arm, physics, input, pad, camera, controls, scene, THREE, rec, actions, challenge, sound, rig, analyzeStacks, simStep: () => simStep(), restoreScene, captureScene, home };
 
 // Keep the arm centred in the free area between the panels (matters on portrait screens).
 function layoutView() {
@@ -373,6 +395,7 @@ function processSeek() {
 
 function frame() {
   const dt = Math.min(clock.getDelta(), 0.05);
+  pollPad(dt);   // here, not in simStep(): buttons must also work while a replay runs or is paused
   if (rec.replaying && rec.seekTarget !== null) {
     muted = true;
     processSeek();

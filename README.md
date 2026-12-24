@@ -26,6 +26,7 @@ https://github.com/user-attachments/assets/3380dcb3-bd34-4100-9e67-847a25f77559
 - **Record and Autopilot**: record your inputs, replay them, scrub the timeline, change speed (0.5x to 4x). A replay is checked against the recorded end state.
 - **Challenges**: Tower of 3 and Pyramid with a translucent ghost target, timer and remembered best times.
 - **Export / import** recordings as validated JSON.
+- **Xbox controller support** with analog sticks and rumble, usable together with the keyboard. See the [mapping](docs/USAGE.md#controller).
 - **Camera presets**, optional synthesized sound, clean (UI-free) mode and a touch-friendly layout.
 - **No build step**: plain ES modules, Three.js and cannon-es from a pinned CDN import map.
 
@@ -49,7 +50,7 @@ https://github.com/user-attachments/assets/3380dcb3-bd34-4100-9e67-847a25f77559
 
 ```mermaid
 flowchart LR
-  K[Keyboard / sliders / Auto-Build] --> C[Controller targets]
+  K[Keyboard / controller / sliders / Auto-Build] --> C[Controller targets]
   C --> IK[Inverse kinematics + joint springs]
   IK --> A[Arm pose]
   A -->|kinematic fingers| P[cannon-es physics, 120 Hz]
@@ -120,7 +121,6 @@ Drafts are in [docs/issues](docs/issues); copy one into a GitHub issue to start.
 | [Add page metadata and a social preview](docs/issues/03-page-metadata-social-preview.md) | good first issue |
 | [Remember UI preferences](docs/issues/04-persist-ui-preferences.md) | good first issue |
 | [Accessible labels for controls](docs/issues/05-accessible-controls.md) | good first issue |
-| [Gamepad input](docs/issues/06-gamepad-input.md) | enhancement |
 | [Show the reachable workspace as an overlay](docs/issues/07-reach-envelope-overlay.md) | enhancement |
 | [Auto-Build with blocks lying on their side](docs/issues/08-autobuild-lying-blocks.md) | enhancement |
 | [Vendor dependencies for offline use](docs/issues/09-vendor-dependencies-offline.md) | enhancement |
@@ -135,6 +135,7 @@ See [ROADMAP.md](ROADMAP.md).
 - [Three.js](https://threejs.org/) for rendering (MIT), loaded from [jsDelivr](https://www.jsdelivr.com/).
 - [cannon-es](https://github.com/pmndrs/cannon-es) for rigid-body physics (MIT).
 - Built by [Aluinn McDonald](https://github.com/aluinn), with help from [Claude Code](https://claude.com/claude-code).
+- Controller support by [Luca Barbieri](https://github.com/Lucabrbi). The controller work builds on an earlier project of Luca's: taking apart a program so that a cheap drone could be flown with an Xbox controller.
 
 ## License
 

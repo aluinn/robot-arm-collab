@@ -15,12 +15,12 @@ test('loads with a canvas, the panels and six blocks', async ({ page }) => {
 });
 
 test('keyboard moves the gripper target', async ({ page }) => {
-  const before = await page.evaluate(() => JSON.stringify(window.__app.arm.capture().target));
+  const target = () => page.evaluate(() => JSON.stringify(window.__app.arm.capture().target));
+  const before = await target();
   await page.keyboard.down('w');
-  await page.waitForTimeout(600);
+  // Hold the key until the target moves: a slow software renderer may draw no frame for a while.
+  await expect.poll(target, { timeout: 30_000 }).not.toBe(before);
   await page.keyboard.up('w');
-  const after = await page.evaluate(() => JSON.stringify(window.__app.arm.capture().target));
-  expect(after).not.toBe(before);
 });
 
 test('Auto-Build stacks all six blocks into a pyramid', async ({ page }) => {

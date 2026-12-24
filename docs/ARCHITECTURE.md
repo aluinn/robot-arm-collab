@@ -7,7 +7,7 @@ The app is a static page: `index.html` plus ES modules in `src/`. Three.js (rend
 ```mermaid
 flowchart TD
   subgraph controllers [Controllers - produce targets]
-    IN[Input: keys, sliders]
+    IN[Input: keys, gamepad, sliders]
     AB[AutoBuild: generator, one yield per step]
     RP[Recorder replay: logged values]
   end
@@ -98,10 +98,14 @@ css/style.css        UI styling
 src/
   main.js            setup, fixed-step loop, actions (the glue)
   config.js          dimensions, joint limits, palette, physics step
-  scene.js           renderer, lights, environment, floor, camera rig
+  scene.js           renderer, lights, camera rig, quality switching
+  studio.js          generated reflections, floor, work mat, block faces, x-ray shaders
+  post.js            bloom and tone mapping (HD only)
+  quality.js         HD or plain, and when to step down (pure logic)
   arm.js             arm model, IK, joint dynamics, floor guard
   physics.js         cannon-es world, block layout, grasp lock, sleeping
   input.js           keyboard handling, camera-relative movement
+  gamepad.js         controller dead zone, mapping, press detection (pure logic)
   stacks.js          tower height and "stacked" detection (pure logic)
   structures.js      Auto-Build target shapes (data)
   challenge.js       challenge shapes, matching, timer, best times
@@ -109,7 +113,8 @@ src/
   ghost.js           translucent target renderer
   recorder.js        snapshots, record/replay, import/export validation
   audio.js           synthesized sounds (WebAudio)
-  ui.js              panels, toolbar, cards, hints
+  ui.js              readings, tabbed panels, dock
+  instruments.js     canvas drawings: plan view, trace, activity map, shapes
 scripts/             dev server, screenshots, benchmark, build
 tests/               unit (node:test) and e2e (Playwright)
 docs/                this folder: usage, architecture, performance, issue drafts

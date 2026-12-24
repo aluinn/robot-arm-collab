@@ -40,12 +40,15 @@ export class Input {
       case 'Digit1': this.actions.setPreset('front'); break;
       case 'Digit2': this.actions.setPreset('top'); break;
       case 'Digit3': this.actions.setPreset('hero'); break;
+      case 'Digit4': case 'Digit5': case 'Digit6': case 'Digit7': this.actions.showTab(Number(c.slice(5)) - 4); break;
+      case 'Enter': if (e.target === document.body) this.actions.go(); break;
       case 'BracketLeft': this.actions.cycleSpeed(-1); break;
       case 'BracketRight': this.actions.cycleSpeed(1); break;
       case 'KeyK': this.actions.toggleSound(); break;
       case 'Escape': this.actions.cancelBuild(); break;
       case 'KeyH': this.actions.toggleClean(); break;
       case 'KeyO': this.actions.toggleOrbit(); break;
+      case 'KeyG': this.actions.toggleQuality(); break;
       case 'KeyX': this.actions.reset(); break;
       case 'Slash': this.actions.toggleHint(); break;
       default: break;

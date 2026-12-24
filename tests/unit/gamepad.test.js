@@ -87,7 +87,7 @@ test('a held button fires once, and again only after a release', () => {
 test('each button triggers its own action', () => {
   const expected = {
     A: 'gripper', B: 'cancelBuild', X: 'autopilot', Y: 'toggleMode', MENU: 'record',
-    LEFT: 'front', UP: 'top', RIGHT: 'hero', DOWN: 'toggleClean',
+    LEFT: 'front', UP: 'top', RIGHT: 'hero', DOWN: 'nextTab', RT: 'go',
   };
   for (const [name, action] of Object.entries(expected)) {
     const { gp, log } = connected();

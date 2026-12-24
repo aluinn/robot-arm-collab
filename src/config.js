@@ -24,9 +24,15 @@ export const PALETTE = {
   graphite: 0x2b2d31,
   rubber: 0x18191b,
   accent: 0xff7a30,
-  background: 0xcfd0d2,
-  floor: 0xd2d3d5,
-  blocks: [0x86a08b, 0x5f7f9c, 0xd9c3a0, 0xc58f93, 0x9a93b8, 0xb86f55],
+  background: 0x050608,     // also the fog
+  floor: 0x060709,
+  floorDot: 0x7a8596,
+  ice: 0xcfe6ff,
+  steel: 0xb4bac3,
+  recording: 0xff3b3b,      // status ring colours; idle is the accent
+  automatic: 0x3f9bff,
+  cube: 0x27cfa2,           // 100 mm blocks
+  brick: 0x4a9dff,          // 140 mm blocks,
 };
 
 export const PHYS = {

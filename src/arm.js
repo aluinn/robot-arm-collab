@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { ARM, JOINTS, PALETTE } from './config.js';
+import { xrayMaterial, wireMaterial, latheWire, boxWire } from './studio.js';
 
 const { L1, L2, tcp: TCP, shoulderY } = ARM;
 const TURRET_Y = ARM.baseHeight;           // yaw group origin (world y)
@@ -27,7 +28,15 @@ const wrapPi = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 /* ---------- geometry helpers ---------- */
 
 function lathe(points, seg = 64) {
-  return new THREE.LatheGeometry(points.map((p) => new THREE.Vector2(p[0], p[1])), seg);
+  const g = new THREE.LatheGeometry(points.map((p) => new THREE.Vector2(p[0], p[1])), seg);
+  g.userData.wire = latheWire(points);
+  return g;
+}
+
+function roundedBox(w, h, d, seg, r) {
+  const g = new RoundedBoxGeometry(w, h, d, seg, r);
+  g.userData.wire = boxWire(w, h, d, r);
+  return g;
 }
 
 // Cylinder along Y centred on origin with rounded edges.
@@ -80,6 +89,33 @@ function ridgeTexture() {
   return t;
 }
 
+// The outline of taperedLink between two heights, slightly proud of the surface, for seams and decals.
+function linkRadius(len, r0, r1, y) {
+  const s = clamp((y - 0.008) / (len - 0.016), 0, 1);
+  return (r0 + (r1 - r0) * s) * (1 + 0.07 * Math.sin(Math.PI * s));
+}
+
+// Lettering for the upper arm, drawn along the link (canvas up = towards the elbow).
+function labelTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 1024;
+  const g = c.getContext('2d');
+  g.translate(128, 1000);
+  g.rotate(-Math.PI / 2);
+  g.textBaseline = 'middle';
+  g.fillStyle = '#ff7a30';
+  g.fillRect(0, -62, 12, 124);
+  g.fillStyle = '#ffffff';
+  g.font = '700 132px "Helvetica Neue", Arial, sans-serif';
+  g.fillText('RA-5', 44, -14);
+  g.font = '500 34px "Helvetica Neue", Arial, sans-serif';
+  g.fillText('FIVE-AXIS SIMULATOR', 50, 68);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+
 const BREATH = [
   { a: 0.0015, f: 0.29, p: 0.0 },   // base yaw
   { a: 0.0025, f: 0.23, p: 1.7 },   // shoulder
@@ -93,14 +129,23 @@ export class Arm {
   constructor() {
     this.group = new THREE.Group();
     this.mats = {
-      white: new THREE.MeshStandardMaterial({ color: PALETTE.white, roughness: 0.42, metalness: 0.02 }),
-      graphite: new THREE.MeshStandardMaterial({ color: PALETTE.graphite, roughness: 0.46, metalness: 0.4 }),
+      white: xrayMaterial(1, 0.62),        // shells
+      graphite: xrayMaterial(0.6, 0.82),   // joint housings
+      wire: wireMaterial(false),
+      wireBehind: wireMaterial(true),
+      core: new THREE.MeshBasicMaterial({ color: 0x8a4a26 }),   // drives and shafts seen through the shells
+      shaft: new THREE.MeshBasicMaterial({ color: 0x2f527c }),
+      steel: new THREE.MeshStandardMaterial({ color: PALETTE.steel, roughness: 0.35, metalness: 0.9 }),
+      seam: new THREE.MeshBasicMaterial({ color: 0x66717f }),
       rubber: new THREE.MeshStandardMaterial({ color: PALETTE.rubber, roughness: 0.92, metalness: 0, bumpMap: ridgeTexture(), bumpScale: 1.5 }),
       accent: new THREE.MeshStandardMaterial({
         color: PALETTE.accent, roughness: 0.4, metalness: 0.1,
-        emissive: PALETTE.accent, emissiveIntensity: 0.18,
+        emissive: PALETTE.accent, emissiveIntensity: 0.7,
       }),
+      // light ring in the base, coloured by setStatus()
+      status: new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.4, emissive: PALETTE.accent, emissiveIntensity: 1.2 }),
     };
+    this._status = new THREE.Color(PALETTE.accent);
     this._build();
 
     this.q = JOINTS.map((j) => ({ v: j.start, vel: 0, t: j.start }));
@@ -126,14 +171,22 @@ export class Arm {
   /* ---------- model ---------- */
 
   _build() {
-    const { white, graphite, rubber, accent } = this.mats;
+    const { white, graphite, rubber, accent, steel, seam, status, core, shaft, wire, wireBehind } = this.mats;
     const add = (parent, geo, mat, x = 0, y = 0, z = 0) => {
       const m = new THREE.Mesh(geo, mat);
       m.position.set(x, y, z);
       parent.add(m);
+      // x-ray order: lines behind, then the shell, then the lines in front
+      const w = geo.userData.wire;
+      if (w && (mat === white || mat === graphite)) {
+        m.renderOrder = 2;
+        const back = new THREE.LineSegments(w, wireBehind), front = new THREE.LineSegments(w, wire);
+        back.renderOrder = 1; front.renderOrder = 3;
+        m.add(back, front);
+      }
       return m;
     };
-    const alongX = (g) => { g.rotateZ(Math.PI / 2); return g; };
+    const alongX = (g) => { g.rotateZ(Math.PI / 2); if (g.userData.wire) g.userData.wire.rotateZ(Math.PI / 2); return g; };
     const ring = (parent, r, tube, mat, x, y, z, axis) => {
       const t = new THREE.Mesh(new THREE.TorusGeometry(r, tube, 16, 72), mat);
       if (axis === 'x') t.rotation.y = Math.PI / 2;
@@ -142,12 +195,41 @@ export class Arm {
       parent.add(t);
     };
 
+    // Circle of hex bolts whose heads point along `axis`.
+    const bolts = (parent, n, R, r, h, axis, x, y, z) => {
+      const geo = new THREE.CylinderGeometry(r * 0.92, r, h, 6);
+      if (axis === 'x') geo.rotateZ(-Math.PI / 2 * (Math.sign(x) || 1));
+      const mesh = new THREE.InstancedMesh(geo, steel, n);
+      const m = new THREE.Matrix4();
+      for (let i = 0; i < n; i++) {
+        const a = ((i + 0.5) / n) * Math.PI * 2, u = Math.cos(a) * R, v = Math.sin(a) * R;
+        mesh.setMatrixAt(i, axis === 'x' ? m.makeTranslation(0, u, v) : m.makeTranslation(u, 0, v));
+      }
+      mesh.position.set(x, y, z);
+      parent.add(mesh);
+    };
+    // Panel line around a tapered link.
+    const seamOn = (parent, len, r0, r1, y) => ring(parent, linkRadius(len, r0, r1, y), 0.0011, seam, 0, y, 0, 'y');
+    // Hose along the back of a link, held by clips and plugged into the joints at both ends.
+    const hose = (parent, len, r0, r1, from, to) => {
+      const off = (y) => -linkRadius(len, r0, r1, y) - 0.0075;
+      const pts = [new THREE.Vector3(0, from - 0.045, off(from) + 0.05)];
+      for (let i = 0; i <= 6; i++) { const y = from + (to - from) * i / 6; pts.push(new THREE.Vector3(0, y, off(y))); }
+      pts.push(new THREE.Vector3(0, to + 0.045, off(to) + 0.05));
+      add(parent, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 48, 0.0065, 12), seam);
+      for (const f of [0.12, 0.88]) {
+        const y = from + (to - from) * f;
+        add(parent, roundedBox(0.026, 0.014, 0.02, 3, 0.004), graphite, 0, y, off(y) + 0.001);
+      }
+    };
+
     // Static base
     const base = new THREE.Group();
     this.group.add(base);
     add(base, roundedCyl(0.215, 0.03, 0.012), graphite, 0, 0.015, 0);
     add(base, lathe([[0, 0.03], [0.185, 0.03], [0.19, 0.04], [0.17, 0.065], [0.14, TURRET_Y - 0.01], [0.135, TURRET_Y], [0, TURRET_Y]]), white);
-    ring(base, 0.178, 0.0035, accent, 0, 0.047, 0, 'y');
+    ring(base, 0.1815, 0.0045, status, 0, 0.0485, 0, 'y');
+    bolts(base, 12, 0.2, 0.0055, 0.005, 'y', 0, 0.0315, 0);
 
     // Yaw turret
     this.yawG = new THREE.Group();
@@ -157,9 +239,11 @@ export class Arm {
     add(this.yawG, lathe([[0, 0.06], [0.115, 0.06], [0.118, 0.12], [0.105, 0.25], [0.095, SHOULDER_LOCAL_Y - 0.03], [0, SHOULDER_LOCAL_Y - 0.03]]), white);
     // Shoulder cheeks
     for (const s of [-1, 1]) {
-      add(this.yawG, new RoundedBoxGeometry(0.05, 0.22, 0.2, 5, 0.02), white, s * 0.108, SHOULDER_LOCAL_Y - 0.02, 0);
+      add(this.yawG, roundedBox(0.05, 0.22, 0.2, 5, 0.02), white, s * 0.108, SHOULDER_LOCAL_Y - 0.02, 0);
       add(this.yawG, alongX(roundedCyl(0.062, 0.03, 0.009)), graphite, s * 0.145, SHOULDER_LOCAL_Y, 0);
-      ring(this.yawG, 0.045, 0.0028, accent, s * 0.1615, SHOULDER_LOCAL_Y, 0, 'x');
+      ring(this.yawG, 0.045, 0.0028, accent, s * 0.1605, SHOULDER_LOCAL_Y, 0, 'x');
+      bolts(this.yawG, 6, 0.03, 0.0045, 0.004, 'x', s * 0.1615, SHOULDER_LOCAL_Y, 0);
+      bolts(this.yawG, 4, 0.098, 0.004, 0.003, 'x', s * 0.134, SHOULDER_LOCAL_Y - 0.02, 0);
     }
 
     // Shoulder
@@ -168,6 +252,19 @@ export class Arm {
     this.yawG.add(this.shoulderG);
     add(this.shoulderG, alongX(roundedCyl(0.082, 0.17, 0.02)), graphite);
     add(this.shoulderG, taperedLink(L1, 0.07, 0.056), white);
+    add(this.shoulderG, alongX(new THREE.CylinderGeometry(0.036, 0.036, 0.13, 32)), core);
+    add(this.shoulderG, new THREE.CylinderGeometry(0.007, 0.007, L1, 12), shaft, 0, L1 / 2, 0);
+    seamOn(this.shoulderG, L1, 0.07, 0.056, 0.115);
+    seamOn(this.shoulderG, L1, 0.07, 0.056, 0.4);
+    hose(this.shoulderG, L1, 0.07, 0.056, 0.13, 0.39);
+    const label = new THREE.MeshBasicMaterial({ map: labelTexture(), transparent: true, depthWrite: false });
+    const outline = [];
+    for (let i = 0; i <= 12; i++) { const y = 0.13 + i * 0.255 / 12; outline.push(new THREE.Vector2(linkRadius(L1, 0.07, 0.056, y) + 0.0004, y)); }
+    for (const s of [0, 1]) {
+      const m = new THREE.Mesh(new THREE.LatheGeometry(outline, 16, Math.PI / 2 - 0.46 + s * Math.PI, 0.92), label);
+      m.renderOrder = 4;
+      this.shoulderG.add(m);
+    }
 
     // Elbow
     this.elbowG = new THREE.Group();
@@ -177,8 +274,15 @@ export class Arm {
     for (const s of [-1, 1]) {
       add(this.elbowG, alongX(roundedCyl(0.048, 0.012, 0.004)), white, s * 0.081, 0, 0);
     }
-    ring(this.elbowG, 0.058, 0.003, accent, 0.0765, 0, 0, 'x');
+    for (const s of [-1, 1]) {
+      ring(this.elbowG, 0.058, 0.003, accent, s * 0.0755, 0, 0, 'x');
+      bolts(this.elbowG, 6, 0.034, 0.004, 0.003, 'x', s * 0.088, 0, 0);
+    }
     add(this.elbowG, taperedLink(L2, 0.054, 0.04), white);
+    add(this.elbowG, alongX(new THREE.CylinderGeometry(0.03, 0.03, 0.115, 32)), core);
+    add(this.elbowG, new THREE.CylinderGeometry(0.006, 0.006, L2, 12), shaft, 0, L2 / 2, 0);
+    seamOn(this.elbowG, L2, 0.054, 0.04, 0.37);
+    hose(this.elbowG, L2, 0.054, 0.04, 0.11, 0.38);
     // cable-guide band on forearm
     add(this.elbowG, roundedCyl(0.052, 0.04, 0.012), graphite, 0, L2 * 0.14, 0);
 
@@ -187,24 +291,33 @@ export class Arm {
     this.wristG.position.y = L2;
     this.elbowG.add(this.wristG);
     add(this.wristG, alongX(roundedCyl(0.047, 0.125, 0.014)), graphite);
+    for (const s of [-1, 1]) bolts(this.wristG, 5, 0.028, 0.0035, 0.003, 'x', s * 0.0635, 0, 0);
     add(this.wristG, roundedCyl(0.04, 0.09, 0.014), white, 0, 0.045, 0);
     ring(this.wristG, 0.0415, 0.0025, accent, 0, 0.082, 0, 'y');
+
+    add(this.wristG, alongX(new THREE.CylinderGeometry(0.02, 0.02, 0.095, 24)), core);
 
     // Wrist roll + gripper
     this.rollG = new THREE.Group();
     this.wristG.add(this.rollG);
     add(this.rollG, roundedCyl(0.044, 0.03, 0.01), graphite, 0, 0.095, 0);
-    add(this.rollG, new RoundedBoxGeometry(0.2, 0.04, 0.075, 5, 0.012), white, 0, PALM_Y, 0);
-    add(this.rollG, new RoundedBoxGeometry(0.19, 0.012, 0.03, 3, 0.004), graphite, 0, 0.155, 0);
+    add(this.rollG, roundedBox(0.2, 0.04, 0.075, 5, 0.012), white, 0, PALM_Y, 0);
+    add(this.rollG, roundedBox(0.19, 0.012, 0.03, 3, 0.004), graphite, 0, 0.155, 0);
+    // twin guide rods the fingers slide along
+    for (const s of [-1, 1]) {
+      const rod = new THREE.CylinderGeometry(0.003, 0.003, 0.188, 12);
+      rod.rotateZ(Math.PI / 2);
+      add(this.rollG, rod, steel, 0, 0.1545, s * 0.019);
+    }
 
     this.fingers = [];
     for (const s of [-1, 1]) {
       const f = new THREE.Group();
       f.position.y = FINGER_Y;
       this.rollG.add(f);
-      add(f, new RoundedBoxGeometry(FINGER_W, FINGER_LEN, 0.05, 4, 0.006), graphite);
+      add(f, roundedBox(FINGER_W, FINGER_LEN, 0.05, 4, 0.006), graphite);
       // rubber pad on inner face
-      add(f, new RoundedBoxGeometry(0.006, FINGER_LEN * 0.8, 0.045, 3, 0.0025), rubber, -s * (FINGER_W / 2 - 0.003 + 0.0005), -0.006, 0);
+      add(f, roundedBox(0.006, FINGER_LEN * 0.8, 0.045, 3, 0.0025), rubber, -s * (FINGER_W / 2 - 0.003 + 0.0005), -0.006, 0);
       this.fingers.push({ g: f, side: s });
     }
 
@@ -220,6 +333,11 @@ export class Arm {
       // @ts-expect-error untyped JS (checkJs): array spread / ad-hoc property
       if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; }
     });
+  }
+
+  /** Colour of the base light ring, eased. Purely visual. */
+  setStatus(hex, dt) {
+    this.mats.status.emissive.lerp(this._status.setHex(hex), 1 - Math.exp(-dt / 0.12));
   }
 
   /* ---------- kinematics ---------- */

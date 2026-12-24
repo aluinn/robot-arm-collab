@@ -36,7 +36,6 @@ const press = async (page, i) => {
 const target = (page) => page.evaluate(() => window.__app.arm.capture().target);
 
 test('the hint and the messages follow the connection', async ({ page }) => {
-  await page.setViewportSize({ width: 1600, height: 900 });   // the hint is hidden on small windows
   const hint = page.locator('.hint .pads');
   await expect(hint).toBeHidden();
   await connect(page);
@@ -55,10 +54,11 @@ test('the left stick moves the arm away from the viewer, like W', async ({ page 
     return [v.x, v.z];
   });
   await stick(page, [0, -1, 0, 0]);
-  await page.waitForTimeout(500);
-  await stick(page, [0, 0, 0, 0]);
-  const after = await target(page);
-  expect((after[0] - before[0]) * dir[0] + (after[2] - before[2]) * dir[1]).toBeGreaterThan(0.02);
+  // wait for the movement, not for a time: software rendering can be slow
+  await page.waitForFunction(([b, d]) => {
+    const t = window.__app.arm.capture().target;
+    return (t[0] - b[0]) * d[0] + (t[2] - b[2]) * d[1] > 0.02;
+  }, [before, dir], { timeout: 20_000 });
 });
 
 test('stick speed is analog and adds to the keyboard without exceeding full speed', async ({ page }) => {
@@ -109,10 +109,9 @@ test('LT + right stick orbits the camera and leaves the arm alone', async ({ pag
   const before = await read();
   await page.evaluate(() => window.__pad.set(6, true));
   await stick(page, [0, 0, 1, 0]);
-  await page.waitForTimeout(500);
+  await page.waitForFunction((az) => Math.abs(window.__app.controls.getAzimuthalAngle() - az) > 0.05, before.az, { timeout: 20_000 });
   await stick(page, [0, 0, 0, 0]);
   const after = await read();
-  expect(Math.abs(after.az - before.az)).toBeGreaterThan(0.05);
   expect(after.t).toEqual(before.t);
 });
 
@@ -121,10 +120,10 @@ test('a recording made with the controller replays with "Replay verified"', asyn
   await press(page, 9);                       // Menu: record
   expect(await page.evaluate(() => window.__app.rec.recording)).toBe(true);
   await stick(page, [0.6, -0.8, 0, 0.7]);     // move and lower
-  await page.waitForTimeout(700);
+  await page.waitForFunction(() => window.__app.rec.step > 60);
   await press(page, 0);                       // close the gripper
   await stick(page, [0, 0, 1, -0.5]);         // turn and raise
-  await page.waitForTimeout(500);
+  await page.waitForFunction(() => window.__app.rec.step > 140);
   await stick(page, [0, 0, 0, 0]);
   await press(page, 9);                       // stop
   const events = await page.evaluate(() => window.__app.rec.data.events.length);
@@ -137,4 +136,15 @@ test('a recording made with the controller replays with "Replay verified"', asyn
   await press(page, 2);                       // X: resume, which must work while paused
   expect(await page.evaluate(() => window.__app.rec.paused)).toBe(false);
   await expect(page.locator('.rec .note')).toContainText('Replay verified', { timeout: 60_000 });
+});
+
+test('the panels and Auto-Build can be used from the controller alone', async ({ page }) => {
+  await connect(page);
+  await press(page, 13);                      // D-pad down: next panel
+  await press(page, 13);
+  await expect(page.getByRole('tab', { name: 'Auto-Build' })).toHaveAttribute('aria-selected', 'true');
+  await press(page, 7);                       // RT: start
+  expect(await page.evaluate(() => window.__app.build.running)).toBe(true);
+  await press(page, 1);                       // B: cancel
+  expect(await page.evaluate(() => window.__app.build.running)).toBe(false);
 });

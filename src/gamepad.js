@@ -22,7 +22,8 @@ const PRESS = [
   [BTN.LEFT, 'front'],
   [BTN.UP, 'top'],
   [BTN.RIGHT, 'hero'],
-  [BTN.DOWN, 'toggleClean'],
+  [BTN.DOWN, 'nextTab'],
+  [BTN.RT, 'go'],
 ];
 
 /** Radial dead zone, rescaled so the output runs smoothly from 0 at the edge to 1. Writes to `out`. */

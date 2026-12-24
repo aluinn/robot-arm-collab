@@ -31,7 +31,7 @@ export function makeBlockSpecs(seed = 7) {
         z: z + (rnd() - 0.5) * 0.02,
         yaw: (rnd() - 0.5) * 0.12,
         size: [0.1, heights[i], 0.1],
-        color: PALETTE.blocks[i % PALETTE.blocks.length],
+        color: heights[i] > 0.1 ? PALETTE.brick : PALETTE.cube,
       });
       i++;
     }

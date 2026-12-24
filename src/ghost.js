@@ -11,7 +11,7 @@ export class Ghost {
     this.group = new THREE.Group();
     this.group.visible = false;
     scene.add(this.group);
-    this.fill = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.16, depthWrite: false });
+    this.fill = new THREE.MeshBasicMaterial({ color: PALETTE.ice, transparent: true, opacity: 0.16, depthWrite: false });
     this.fillOk = new THREE.MeshBasicMaterial({ color: GREEN, transparent: true, opacity: 0.3, depthWrite: false });
     this.edge = new THREE.LineBasicMaterial({ color: PALETTE.accent, transparent: true, opacity: 0.7 });
     this.edgeOk = new THREE.LineBasicMaterial({ color: GREEN, transparent: true, opacity: 0.95 });

@@ -1,16 +1,17 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { PALETTE } from './config.js';
+import { studioEnvironment, makeFloor, makeWorkMat } from './studio.js';
+import { Post } from './post.js';
+import { pickQuality, FrameWatch } from './quality.js';
 
 const BASE_FOV = 36;
 
 export function createScene(canvas) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMapping = THREE.NeutralToneMapping;
   renderer.toneMappingExposure = 1.0;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -18,16 +19,14 @@ export function createScene(canvas) {
   const scene = new THREE.Scene();
   const bg = new THREE.Color(PALETTE.background);
   scene.background = bg;
-  scene.fog = new THREE.Fog(bg, 4.5, 15);
+  scene.fog = new THREE.Fog(bg, 2.6, 8);
 
   // Procedural studio environment (no external HDR).
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-  scene.environmentIntensity = 0.55;
-  pmrem.dispose();
+  scene.environment = studioEnvironment(renderer);
+  scene.environmentIntensity = 0.5;
 
   // Key light with soft shadows.
-  const key = new THREE.DirectionalLight(0xfff4e8, 2.6);
+  const key = new THREE.DirectionalLight(0xffffff, 1.6);
   key.position.set(2.2, 4.2, 1.6);
   key.castShadow = true;
   key.shadow.mapSize.set(2048, 2048);
@@ -39,23 +38,15 @@ export function createScene(canvas) {
   key.target.position.set(0, 0, 0.35);
   scene.add(key, key.target);
 
-  const fill = new THREE.DirectionalLight(0xdde6ff, 0.5);
+  const fill = new THREE.DirectionalLight(0x9fb4cc, 0.4);
   fill.position.set(-3, 2, -1.5);
   scene.add(fill);
 
-  // Large matte floor that dissolves into the fog.
-  const floor = new THREE.Mesh(
-    new THREE.CircleGeometry(60, 64),
-    new THREE.MeshStandardMaterial({ color: PALETTE.floor, roughness: 0.96, metalness: 0 })
-  );
-  floor.rotation.x = -Math.PI / 2;
-  floor.receiveShadow = true;
-  scene.add(floor);
+  scene.add(makeFloor(), makeWorkMat());
 
-  // Soft radial contact-shadow decal texture (shared).
+  // Soft radial glow decal texture (shared): light pooling on the floor under the arm and blocks.
   const blobTex = makeBlobTexture();
-  const baseShadow = makeBlob(blobTex, 0.62, 0.38);
-  scene.add(baseShadow);
+  scene.add(makeBlob(blobTex, 0.7, 0.035, PALETTE.accent));
 
   const camera = new THREE.PerspectiveCamera(BASE_FOV, window.innerWidth / window.innerHeight, 0.05, 60);
   camera.position.set(2.1, 1.35, 1.75);
@@ -72,8 +63,10 @@ export function createScene(canvas) {
   controls.autoRotateSpeed = 0.55;
   controls.update();
 
+  const view = new View(renderer, scene, camera);
+
   function resize() {
-    renderer.setSize(window.innerWidth, window.innerHeight);
+    view.resize();
     camera.aspect = window.innerWidth / window.innerHeight;
     // Keep the horizontal field of view from collapsing on portrait screens.
     const MIN_ASPECT = 1.3;
@@ -96,7 +89,63 @@ export function createScene(canvas) {
   resize();
 
   const rig = new CameraRig(camera, controls);
-  return { renderer, scene, camera, controls, blobTex, rig, setViewBand };
+  return { renderer, scene, camera, controls, blobTex, rig, view, setViewBand };
+}
+
+/** Draws the scene, plain or with post-processing, and steps the quality down if frames get slow. */
+class View {
+  constructor(renderer, scene, camera) {
+    this.renderer = renderer;
+    this.scene = scene;
+    this.camera = camera;
+    this.quality = 'low';
+    this.onChange = null;            // (quality) => void
+    this._post = null;
+    this._scale = 1;                 // extra pixel ratio factor, lowered before giving up on 'high'
+    this._watch = new FrameWatch();
+    const gl = renderer.getContext();
+    const info = gl.getExtension('WEBGL_debug_renderer_info');
+    const override = new URLSearchParams(location.search).get('quality');
+    this._fixed = override !== null;  // asked for by hand: never step down automatically
+    this.setQuality(pickQuality({
+      gpu: String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)),
+      coarse: window.matchMedia('(pointer: coarse)').matches,
+      override,
+    }));
+  }
+
+  setQuality(quality) {
+    this.quality = quality;
+    this._scale = 1;
+    if (quality === 'low' && this._post) { this._post.dispose(); this._post = null; }
+    if (quality === 'high' && !this._post) this._post = new Post(this.renderer, this.scene, this.camera);
+    this.resize();
+    if (this.onChange) this.onChange(quality);
+  }
+
+  toggle() { this._fixed = true; this.setQuality(this.quality === 'high' ? 'low' : 'high'); }
+
+  resize() {
+    const w = window.innerWidth, h = window.innerHeight;
+    // post-processing is multisampled, so it needs fewer pixels to look as sharp
+    const ratio = Math.min(window.devicePixelRatio || 1, this._post ? 1.5 : 2) * this._scale;
+    this.renderer.setPixelRatio(ratio);
+    this.renderer.setSize(w, h);
+    if (this._post) this._post.setSize(w, h, ratio);
+    this._watch.reset();
+  }
+
+  /** @param {number} dt real time since the last frame, in seconds */
+  render(dt) {
+    if (this._post) this._post.render();
+    else this.renderer.render(this.scene, this.camera);
+    if (this._post && !this._fixed && this._watch.tick(dt)) this._stepDown();
+  }
+
+  _stepDown() {
+    if (this._scale === 1 && window.devicePixelRatio > 1) { this._scale = 0.65; this.resize(); }
+    else this.setQuality('low');
+  }
 }
 
 function makeBlobTexture() {
@@ -104,9 +153,9 @@ function makeBlobTexture() {
   c.width = c.height = 128;
   const g = c.getContext('2d');
   const grad = g.createRadialGradient(64, 64, 0, 64, 64, 64);
-  grad.addColorStop(0, 'rgba(0,0,0,1)');
-  grad.addColorStop(0.45, 'rgba(0,0,0,0.55)');
-  grad.addColorStop(1, 'rgba(0,0,0,0)');
+  grad.addColorStop(0, 'rgba(255,255,255,1)');
+  grad.addColorStop(0.45, 'rgba(255,255,255,0.4)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
   g.fillStyle = grad;
   g.fillRect(0, 0, 128, 128);
   const tex = new THREE.CanvasTexture(c);
@@ -114,10 +163,10 @@ function makeBlobTexture() {
   return tex;
 }
 
-export function makeBlob(tex, size, opacity) {
+export function makeBlob(tex, size, opacity, color) {
   const m = new THREE.Mesh(
     new THREE.PlaneGeometry(size, size),
-    new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity, depthWrite: false, fog: false })
+    new THREE.MeshBasicMaterial({ map: tex, color, transparent: true, opacity, depthWrite: false, fog: false })
   );
   m.rotation.x = -Math.PI / 2;
   m.position.y = 0.0015;

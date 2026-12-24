@@ -26,6 +26,9 @@ https://github.com/user-attachments/assets/3380dcb3-bd34-4100-9e67-847a25f77559
 - **Record and Autopilot**: record your inputs, replay them, scrub the timeline, change speed (0.5x to 4x). A replay is checked against the recorded end state.
 - **Challenges**: Tower of 3 and Pyramid with a translucent ghost target, timer and remembered best times.
 - **Export / import** recordings as validated JSON.
+- **Xbox controller support** with analog sticks and rumble, usable together with the keyboard. See the [mapping](docs/USAGE.md#controller).
+- **X-ray rendering**: a translucent wireframe arm, holographic blocks and a true-scale work mat, with a lighter mode for slower machines (`G`).
+- **Live instruments**: plan view, joint readings, tool height trace and a per-joint activity map of every recording.
 - **Camera presets**, optional synthesized sound, clean (UI-free) mode and a touch-friendly layout.
 - **No build step**: plain ES modules, Three.js and cannon-es from a pinned CDN import map.
 
@@ -35,6 +38,7 @@ https://github.com/user-attachments/assets/3380dcb3-bd34-4100-9e67-847a25f77559
 | --- | --- |
 | <img src="docs/assets/screenshot-overview.png" alt="Overview with all panels" width="440"><br>Overview | <img src="docs/assets/screenshot-autobuild-done.png" alt="Finished pyramid built by Auto-Build" width="440"><br>Auto-Build finished (pyramid, front view) |
 | <img src="docs/assets/screenshot-challenge.png" alt="Pyramid challenge with ghost target" width="440"><br>Challenge with ghost target | <img src="docs/assets/screenshot-joints.png" alt="Joints mode" width="440"><br>Joints mode |
+| <img src="docs/assets/screenshot-recorder.png" alt="Recorder with the joint activity map" width="440"><br>Replaying a recording | <img src="docs/assets/screenshot-autobuild-progress.png" alt="Auto-Build half way through a pyramid" width="440"><br>Auto-Build in progress |
 
 <details>
 <summary>More screenshots</summary>
@@ -49,7 +53,7 @@ https://github.com/user-attachments/assets/3380dcb3-bd34-4100-9e67-847a25f77559
 
 ```mermaid
 flowchart LR
-  K[Keyboard / sliders / Auto-Build] --> C[Controller targets]
+  K[Keyboard / controller / sliders / Auto-Build] --> C[Controller targets]
   C --> IK[Inverse kinematics + joint springs]
   IK --> A[Arm pose]
   A -->|kinematic fingers| P[cannon-es physics, 120 Hz]
@@ -105,9 +109,24 @@ The site is static, so any static host works. The repo includes a GitHub Pages w
 
 **Can Auto-Build use any layout?** Almost. Blocks must be upright (a block on its side is not used) and within the arm's reach. See [Auto-Build](docs/USAGE.md#auto-build) for the details.
 
-**Does it run on a phone?** Yes, with a touch layout that starts in Joints mode. On a 390 x 844 screen the slider panel overlaps the top of the arm in the default view, as the phone screenshot shows.
+**Does it run on a phone?** Yes, with a touch layout that starts in Joints mode.
 
 **Is this a model of a specific robot?** No. The dimensions in `src/config.js` are a generic five-joint arm with a parallel gripper, not a real product, and nothing here is calibrated for real hardware.
+
+## Design
+
+The redesign is by [Luca Barbieri](https://github.com/Lucabrbi). It draws on a set of visual references, each used for one idea:
+
+- **Wireframe engineering renders** of robot arms, drawn in fine white lines: the dense mesh over the arm.
+- **X-ray style renders**, shading from warm to blue on black: the translucent shells with the joint drives visible inside, and the colour change from base to top.
+- **Holographic glass blocks** with hairline edges and tiny print: the labelled blocks.
+- **Watch-face instruments** on true black, with dials, ticks and small capitals: the plan view and the large numerals.
+- **Head-up display waveforms** with fine axes: the tool height trace and the degree scale on the floor.
+- **Dark system dashboards** with white active tabs, thin gauges and a bottom dock: the tabs, segmented meters and dock.
+- **Near-black app cards** with line diagrams and a single-colour heatmap: the structure drawings and the joint activity map.
+- **Dot-pattern cards** with hairline borders and white buttons: the dotted floor, thin panel outlines and main buttons.
+
+The shared rule is restraint: black surfaces, thin lines, small dense readings, and colour only where it means something. Orange marks the arm and its target, green and blue tell the two block heights apart, and red means recording.
 
 ## Good first issues
 
@@ -120,7 +139,6 @@ Drafts are in [docs/issues](docs/issues); copy one into a GitHub issue to start.
 | [Add page metadata and a social preview](docs/issues/03-page-metadata-social-preview.md) | good first issue |
 | [Remember UI preferences](docs/issues/04-persist-ui-preferences.md) | good first issue |
 | [Accessible labels for controls](docs/issues/05-accessible-controls.md) | good first issue |
-| [Gamepad input](docs/issues/06-gamepad-input.md) | enhancement |
 | [Show the reachable workspace as an overlay](docs/issues/07-reach-envelope-overlay.md) | enhancement |
 | [Auto-Build with blocks lying on their side](docs/issues/08-autobuild-lying-blocks.md) | enhancement |
 | [Vendor dependencies for offline use](docs/issues/09-vendor-dependencies-offline.md) | enhancement |
@@ -135,6 +153,7 @@ See [ROADMAP.md](ROADMAP.md).
 - [Three.js](https://threejs.org/) for rendering (MIT), loaded from [jsDelivr](https://www.jsdelivr.com/).
 - [cannon-es](https://github.com/pmndrs/cannon-es) for rigid-body physics (MIT).
 - Built by [Aluinn McDonald](https://github.com/aluinn), with help from [Claude Code](https://claude.com/claude-code).
+- Controller support, graphics and interface redesign by [Luca Barbieri](https://github.com/Lucabrbi). The controller work builds on an earlier project of Luca's: taking apart a program so that a cheap drone could be flown with an Xbox controller.
 
 ## License
 

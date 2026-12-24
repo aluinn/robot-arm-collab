@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { createScene, makeBlob } from './scene.js';
+import { blockFace } from './studio.js';
 import { Arm } from './arm.js';
 import { Physics, makeBlockSpecs } from './physics.js';
 import { Input } from './input.js';
+import { GamepadInput } from './gamepad.js';
 import { UI } from './ui.js';
 import { Sound } from './audio.js';
 import { analyzeStacks } from './stacks.js';
@@ -15,7 +17,7 @@ import { Recorder, captureScene, restoreScene, MAX_STEPS } from './recorder.js';
 import { PHYS, PALETTE, ARM, REPLAY_SPEEDS } from './config.js';
 
 const canvas = document.getElementById('view');
-const { renderer, scene, camera, controls, blobTex, rig, setViewBand } = createScene(canvas);
+const { renderer, scene, camera, controls, blobTex, rig, view, setViewBand } = createScene(canvas);
 
 const arm = new Arm();
 scene.add(arm.group);
@@ -23,15 +25,23 @@ scene.add(arm.group);
 const physics = new Physics(arm, makeBlockSpecs());
 
 // ----- block visuals -----
-physics.blocks.forEach((b) => {
+physics.blocks.forEach((b, i) => {
   const [w, h, d] = b.spec.size;
+  const face = (sub, ratio) => new THREE.MeshStandardMaterial({
+    color: new THREE.Color(b.spec.color).multiplyScalar(0.05), roughness: 0.6, metalness: 0,
+    emissive: b.spec.color, emissiveMap: blockFace(`B-0${i + 1}`, sub, ratio), transparent: true, opacity: 0.9,
+  });
+  const side = face(`${w * 1000}\u00d7${h * 1000}`, h / w), top = face(`${w * 1000}\u00d7${d * 1000}`, 1);
   const mesh = new THREE.Mesh(
-    new RoundedBoxGeometry(w, h, d, 5, 0.009),
-    new THREE.MeshStandardMaterial({ color: b.spec.color, roughness: 0.68, metalness: 0 })
+    new RoundedBoxGeometry(w, h, d, 5, 0.007),
+    [side, side, top, top, side, side]
   );
+  mesh.add(new THREE.LineSegments(
+    new THREE.EdgesGeometry(new THREE.BoxGeometry(w, h, d)),
+    new THREE.LineBasicMaterial({ color: b.spec.color, transparent: true, opacity: 0.55 })
+  ));
+  b.faces = [side, top];
   mesh.castShadow = mesh.receiveShadow = true;
-  mesh.material.emissive.setHex(PALETTE.accent);
-  mesh.material.emissiveIntensity = 0;
   // thin outline: a slightly larger back-face shell, only visible while highlighted
   const outline = new THREE.Mesh(
     new RoundedBoxGeometry(w + 0.009, h + 0.009, d + 0.009, 3, 0.012),
@@ -44,7 +54,7 @@ physics.blocks.forEach((b) => {
   b.outline = outline;
   b.hl = 0;       // eased highlight amount
   b.flash = 0;    // brief extra pulse when gripped
-  b.blob = makeBlob(blobTex, Math.max(w, d) * 2.1, 0.4);
+  b.blob = makeBlob(blobTex, Math.max(w, d) * 2, 0.05, b.spec.color);
   scene.add(b.blob);
 });
 
@@ -112,9 +122,12 @@ const build = new AutoBuild(arm, physics);
 const buildGhost = new Ghost(scene);
 let buildKey = null;
 let muted = false;   // true while scrubbing, so fast-forwarded events stay silent
-physics.onGrasp = (b) => { b.flash = 1; if (!muted) sound.grip(); };
-physics.onRelease = () => { if (!muted) sound.place(); };
+physics.onGrasp = (b) => { b.flash = 1; if (!muted) { sound.grip(); feel(0.7, 70); } };
+physics.onRelease = () => { if (!muted) { sound.place(); feel(0.35, 45); } };
+// Controller vibration, only for what the user does (not for replays or Auto-Build).
+const feel = (strength, ms) => { if (!actions.isLocked()) pad.rumble(strength, ms); };
 rig.onChange = (name) => ui.setPreset(name);
+view.onChange = (quality) => ui.setQuality(quality);
 
 // ----- UI + input -----
 const actions = {
@@ -124,7 +137,11 @@ const actions = {
   setGripper(half) { if (actions.isLocked()) return; arm.setGripperTarget(half); input.gripOpen = half > ARM.fingerHalfTravel * 0.5; },
   toggleClean() { clean = !clean; ui.setClean(clean); },
   toggleOrbit() { controls.autoRotate = !controls.autoRotate; ui.setOrbit(controls.autoRotate); },
-  toggleHint() { hintOn = !hintOn; ui.setHint(hintOn); },
+  toggleQuality() { view.toggle(); },
+  toggleHint() { ui.toggleTab(0); },
+  showTab(i) { ui.showTab(i); },
+  nextTab() { ui.nextTab(); },
+  go() { ui.go(); },
   toggleTrail() { trail.visible = !trail.visible; ui.setTrail(trail.visible); },
   setSpeed(v) { rec.speed = v; },
   cycleSpeed(dir) {
@@ -261,18 +278,37 @@ function finishReplay() {
   if (r) ui.notify(r.ok ? `Replay verified \u00b7 drift ${fmtMM(r.drift)}` : `Replay diverged by ${fmtMM(r.drift)}`, r.ok ? 'ok' : 'err');
 }
 
-let clean = false, hintOn = true;
+let clean = false;
 const ui = new UI({ root: document.getElementById('ui'), arm, rec, actions });
 ui.setTrail(true);
 ui.setPreset('hero');
+ui.setQuality(view.quality);
 ui.chalMsg('Build the ghost shape with the blocks.');
-const input = new Input({ arm, camera, actions });
-ui.setHint(true);
+// ----- gamepad -----
+const pad = new GamepadInput({
+  onAction(name) {
+    if (name === 'gripper') input.toggleGripper();
+    else if (name === 'front' || name === 'top' || name === 'hero') actions.setPreset(name);
+    else actions[name]();
+  },
+  onConnect() { ui.setPad(true); ui.notify('Controller connected', 'ok'); },
+  onDisconnect() { ui.setPad(false); ui.notify('Controller disconnected', 'warn'); },
+  onUnsupported() { ui.notify('Controller not supported: the browser does not know its button layout', 'warn'); },
+});
+window.addEventListener('blur', () => pad.clear());
+const NO_PADS = [];
+function pollPad(dt) {
+  pad.poll(navigator.getGamepads ? navigator.getGamepads() : NO_PADS, performance.now(), document.hasFocus());
+  if (pad.look.x || pad.look.y) rig.orbit(pad.look.x * dt, pad.look.y * dt);
+  ui.updatePad(pad);
+}
+
+const input = new Input({ arm, camera, actions, pad });
 // No keyboard on touch devices: start with the slider panel driving the arm.
 if (window.matchMedia('(pointer: coarse)').matches) actions.setMode('joints');
 
 // @ts-expect-error untyped JS (checkJs): array spread / ad-hoc property
-if (new URLSearchParams(location.search).has('debug')) window.__app = { structures: STRUCTURES, site: SITE, build, buildGhost, renderer, arm, physics, input, camera, controls, scene, THREE, rec, actions, challenge, sound, rig, analyzeStacks, simStep: () => simStep(), restoreScene, captureScene, home };
+if (new URLSearchParams(location.search).has('debug')) window.__app = { view, structures: STRUCTURES, site: SITE, build, buildGhost, renderer, arm, physics, input, pad, camera, controls, scene, THREE, rec, actions, challenge, sound, rig, analyzeStacks, simStep: () => simStep(), restoreScene, captureScene, home };
 
 // Keep the arm centred in the free area between the panels (matters on portrait screens).
 function layoutView() {
@@ -315,7 +351,7 @@ function updateHighlights(dt) {
       b.outline.material.opacity = op;
       b.outline.material.color.setHex(PALETTE.accent).lerp(WHITE, Math.min(1, b.flash));
     }
-    b.mesh.material.emissiveIntensity = 0.22 * op;
+    for (const m of b.faces) m.emissiveIntensity = 0.6 + 0.9 * op;
   }
 }
 const WHITE = new THREE.Color(1, 1, 1);
@@ -330,7 +366,7 @@ function syncVisuals() {
     b.blob.position.x = p.x;
     b.blob.position.z = p.z;
     b.blob.rotation.z = -Math.atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.y * q.y + q.x * q.x));
-    b.blob.material.opacity = 0.42 * Math.exp(-clearance * 7);
+    b.blob.material.opacity = 0.05 * Math.exp(-clearance * 7);
   }
 }
 
@@ -372,7 +408,9 @@ function processSeek() {
 }
 
 function frame() {
-  const dt = Math.min(clock.getDelta(), 0.05);
+  const real = clock.getDelta();
+  const dt = Math.min(real, 0.05);
+  pollPad(dt);   // here, not in simStep(): buttons must also work while a replay runs or is paused
   if (rec.replaying && rec.seekTarget !== null) {
     muted = true;
     processSeek();
@@ -404,9 +442,10 @@ function frame() {
   syncVisuals();
   updateHighlights(dt);
   updateMarker();
-  ui.update(analyzeStacks(physics.blocks, physics.held), challenge, build);
+  arm.setStatus(rec.recording ? PALETTE.recording : actions.isLocked() ? PALETTE.automatic : PALETTE.accent, dt);
+  ui.update(analyzeStacks(physics.blocks, physics.held), challenge, build, physics.blocks);
   controls.update();
-  renderer.render(scene, camera);
+  view.render(real);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

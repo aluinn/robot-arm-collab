@@ -50,3 +50,35 @@ test('a recording replays to the same end state', async ({ page }) => {
   expect(result.recorded).toBe(true);
   expect(result.result?.ok).toBe(true);
 });
+
+test('graphics quality can be switched and does not touch the simulation', async ({ page }) => {
+  const errors = [];
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  const run = () => page.evaluate(() => {
+    const app = window.__app;
+    app.actions.reset();
+    for (let i = 0; i < 240; i++) app.simStep();
+    return JSON.stringify(app.captureScene(app.arm, app.physics));
+  });
+  expect(await page.evaluate(() => window.__app.view.quality)).toBe('low');   // software renderer
+  const low = await run();
+  await page.keyboard.press('g');
+  expect(await page.evaluate(() => window.__app.view.quality)).toBe('high');
+  await page.waitForTimeout(500);
+  expect(await run()).toBe(low);
+  await page.keyboard.press('g');
+  expect(await page.evaluate(() => window.__app.view.quality)).toBe('low');
+  expect(errors).toEqual([]);
+});
+
+test('one panel is open at a time, by click or number key', async ({ page }) => {
+  const open = page.locator('.card:not(.hidden)');
+  await expect(open).toHaveClass(/keys/);
+  await page.getByRole('tab', { name: 'Auto-Build' }).click();
+  await expect(open).toHaveCount(1);
+  await expect(open).toHaveClass(/build/);
+  await page.keyboard.press('5');
+  await expect(open).toHaveClass(/rec/);
+  await page.getByRole('tab', { name: 'Recorder' }).click();   // the open tab closes itself
+  await expect(open).toHaveCount(0);
+});

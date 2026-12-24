@@ -1,5 +1,6 @@
 // Captures the README screenshots into docs/assets/ using a headless browser.
-// Usage: npm run screenshots   (starts its own static server; set PW_CHANNEL=chrome to use installed Chrome)
+// Usage: npm run screenshots   (starts its own static server; set PW_CHANNEL=chrome to use installed Chrome,
+// and PW_ANGLE=metal, d3d11 or gl to render on the GPU, which is much faster)
 // The page is loaded with ?debug, which exposes window.__app so the script can fast-forward the
 // fixed-step simulation instead of waiting in real time.
 import { chromium } from '@playwright/test';
@@ -10,10 +11,10 @@ import { fileURLToPath } from 'node:url';
 const out = fileURLToPath(new URL('../docs/assets/', import.meta.url));
 const port = 4391 + Math.floor(Math.random() * 500);
 const server = spawn(process.execPath, [fileURLToPath(new URL('./serve.mjs', import.meta.url)), String(port)], { stdio: 'ignore' });
-const base = `http://localhost:${port}/?debug`;
+const base = `http://localhost:${port}/?debug&quality=high`;
 await mkdir(out, { recursive: true });
 
-const launch = { args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] };
+const launch = { args: ['--use-gl=angle', `--use-angle=${process.env.PW_ANGLE || 'swiftshader'}`, '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] };
 if (process.env.PW_CHANNEL) launch.channel = process.env.PW_CHANNEL;
 const browser = await chromium.launch(launch);
 
@@ -64,14 +65,33 @@ try {
   await settle(page, 1500);
   await shot(page, 'screenshot-joints');
 
-  // 5. clean mode (UI hidden) for a hero-style render
+  // 5. recorder: replay a short pick, paused part way
+  await page.evaluate(() => {
+    const app = window.__app, { actions, input } = app;
+    const steps = (keys, n) => { input.keys = new Set(keys); for (let i = 0; i < n; i++) app.simStep(); };
+    actions.setMode('cartesian');
+    actions.showTab(1);
+    actions.record();
+    steps(['KeyF'], 78); steps([], 60);
+    input.toggleGripper(); steps([], 70);
+    steps(['KeyR'], 90); steps(['KeyD', 'KeyE'], 110); steps(['KeyW'], 50); steps(['KeyF', 'KeyD'], 60); steps([], 60);
+    actions.record();
+    actions.autopilot();
+    for (let i = 0; i < 400; i++) app.simStep();
+    actions.autopilot();
+  });
+  await settle(page, 3600);
+  await shot(page, 'screenshot-recorder');
+  await page.evaluate(() => window.__app.actions.reset());
+
+  // 6. clean mode (UI hidden) for a hero-style render
   await page.evaluate(() => window.__app.actions.setMode('cartesian'));
   await page.keyboard.press('h');
   await settle(page, 2000);
   await shot(page, 'screenshot-clean');
   await page.context().close();
 
-  // 6. phone
+  // 7. phone
   page = await open({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
   await page.evaluate(() => window.__app.actions.setMode('cartesian'));   // shorter panel leaves room for the arm
   await settle(page, 3500);

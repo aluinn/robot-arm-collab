@@ -1,6 +1,7 @@
 import { ARM, JOINTS, REPLAY_SPEEDS as SPEEDS } from './config.js';
 import { SHAPES } from './challenge.js';
 import { STRUCTURES } from './structures.js';
+import { instrument, drawRadar, drawTrace, drawActivity, drawShape, activity, shapeIcon, shortLabel } from './instruments.js';
 
 const DEG = 180 / Math.PI;
 const GRIP_MAX_MM = ARM.fingerHalfTravel * 2000;
@@ -19,6 +20,9 @@ const fmtClock = (steps) => {
   const t = steps / 120;
   return `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
 };
+const TRACE_EVERY = 0.1, TRACE_N = 120;   // seconds per sample, samples
+const VIOLET = '#9b8cff', SKY = '#4a9dff';
+const icon = (d) => `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
 const fmtTime = (s) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
 
 export class UI {
@@ -34,22 +38,23 @@ export class UI {
 
     this._buildPanel();
     const col = el('div', 'col');
+    this.tabs = el('nav', 'tabs');
+    this.tabs.setAttribute('role', 'tablist');
+    col.append(this.tabs);
     root.append(col);
     this.col = col;
-    this._buildToolbar(col);
-    this._buildCameraSeg(col);
+    this._buildControls(col);
     this._buildRecorder(col);
-    this._buildChallenge(col);
     this._buildAutoBuild(col);
-    this._buildHint();
+    this._buildChallenge(col);
+    this._buildDock();
     this._buildSuccess();
+    this.toast = el('div', 'toast');
+    this.toast.setAttribute('role', 'status');
+    root.append(this.toast);
 
-    // Start with the cards that fit: everything folded on phones, the challenge folded on short screens.
-    const phone = window.matchMedia('(max-width: 760px)').matches;
-    const tall = window.innerHeight >= 900;
-    this.recCard.set(!phone && window.innerHeight >= 520);
-    this.chalCard.set(!phone && tall);
-    this.buildCard.set(!phone && tall);
+    // One panel at a time. Phones start with none open so the arm is visible.
+    if (!window.matchMedia('(max-width: 760px)').matches) this.showTab(0);
     this.setMode('cartesian');
   }
 
@@ -66,20 +71,35 @@ export class UI {
     seg.append(this.btnCart, this.btnJoint);
     panel.append(seg);
 
+    const head = el('div', 'head', '<b>RA-5</b><span class="status"><i></i><em>Idle</em></span>');
+    this.liveEl = head.querySelector('.status');
+    this.liveLbl = head.querySelector('em');
+    panel.prepend(head);
+
+    // plan view and tool position
+    const pos = el('div', 'pos');
+    this.radar = instrument(112, 112);
+    this.tcp = el('div', 'tcp', '<div><b></b><span>X mm</span></div><div><b></b><span>Y mm</span></div><div><b></b><span>Height mm</span></div>');
+    this.tcpVals = [...this.tcp.querySelectorAll('b')];
+    pos.append(this.radar.c, this.tcp);
+    panel.append(pos);
+
     this.sliders = el('div', 'sliders');
     JOINTS.forEach((j, i) => this._addRow(j.label, j.min * DEG, j.max * DEG, 0.1, (v) => arm.setJointTarget(i, v / DEG), i));
     this._addRow('Gripper', 0, GRIP_MAX_MM, 0.5, (v) => actions.setGripper(v / 2000), JOINTS.length, true);
     panel.append(this.sliders);
 
-    this.tcp = el('div', 'tcp', '<span>X <b></b></span><span>Y <b></b></span><span>Z <b></b></span><i>mm</i>');
-    this.tcpVals = [...this.tcp.querySelectorAll('b')];
-    panel.append(this.tcp);
-
-    // tower height meter + stacked counter
+    // tower height, stacked counter and the height of the tool over time
     this.stats = el('div', 'stats', `
       <div class="stat"><span>Tower</span><b class="th">0 mm</b></div>
-      <div class="stat"><span>Blocks stacked</span><b class="sk">0</b></div>
-      <div class="meter"><i></i></div>`);
+      <div class="stat"><span>Stacked</span><b class="sk">0</b></div>
+      <div class="meter"><i></i></div>
+      <div class="stat wide"><span>Tool height</span></div>`);
+    this.trace = instrument(248, 58);
+    this.traceBuf = new Float32Array(TRACE_N);
+    this.traceHead = 0;
+    this._drawAt = 0; this._traceAt = 0;
+    this.stats.append(this.trace.c);
     this.thEl = this.stats.querySelector('.th');
     this.skEl = this.stats.querySelector('.sk');
     this.meterEl = this.stats.querySelector('.meter i');
@@ -115,55 +135,72 @@ export class UI {
     return b;
   }
 
-  _buildToolbar(col) {
+  /** Bottom dock: cameras on the left, view options on the right. */
+  _buildDock() {
     const { actions } = this;
-    const bar = el('div', 'glass bar');
-    this.btnOrbit = this._tool(bar, 'Orbit', 'O', actions.toggleOrbit);
-    this._tool(bar, 'Reset', 'X', actions.reset);
-    this.btnSound = this._tool(bar, 'Sound', 'K', actions.toggleSound);
-    this._tool(bar, 'Keys', '/', actions.toggleHint, 'keys');
-    this._tool(bar, 'Clean', 'H', actions.toggleClean);
-    col.append(bar);
-    this.btnHint = bar.querySelector('.keys');
-  }
-
-  _buildCameraSeg(col) {
-    const seg = el('div', 'glass seg cams');
+    const dock = el('div', 'dock');
+    const cams = el('div', 'seg cams');
     this.presetBtns = [['front', 'Front', 1], ['top', 'Top', 2], ['hero', 'Hero', 3]].map(([name, label, k]) => {
       const b = el('button', '', `${label}<kbd>${k}</kbd>`);
-      b.onclick = () => { this.actions.setPreset(name); b.blur(); };
-      seg.append(b);
+      b.onclick = () => { actions.setPreset(name); b.blur(); };
+      cams.append(b);
       return { name, b };
     });
-    col.append(seg);
+    dock.append(cams);
+    const tool = (d, label, key, fn) => this._tool(dock, `${icon(d)}<span>${label}</span>`, key, fn);
+    this.btnOrbit = tool('M13.5 8a5.5 5.5 0 1 1-1.8-4.1M13.5 1.8v2.7h-2.7', 'Orbit', 'O', actions.toggleOrbit);
+    this.btnSound = tool('M2.5 6.2v3.6h2.4L8 12.6V3.4L4.9 6.2zM10.6 5.8a3 3 0 0 1 0 4.4M12.4 4a5.6 5.6 0 0 1 0 8', 'Sound', 'K', actions.toggleSound);
+    this.btnQuality = tool('M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M8 5.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6', 'HD', 'G', actions.toggleQuality);
+    tool('M2 5V2h3M11 2h3v3M14 11v3h-3M5 14H2v-3', 'Clean', 'H', actions.toggleClean);
+    tool('M3 3.2v3.4h3.4M3.3 6.4a5.4 5.4 0 1 1-.6 3', 'Reset', 'X', actions.reset);
+    this.root.append(dock);
   }
 
-  /** Collapsible card. On phones only one card stays open so they never stack up. */
+  /** A page of the right column with its tab. Only one is open at a time. */
   _card(cls, title) {
-    const root = el('section', 'glass card ' + cls);
-    const head = el('button', 'card-head', '<span class="ct"></span><span class="cs"></span><i class="chev"></i>');
-    head.querySelector('.ct').textContent = title;
+    const i = this.cards.length;
+    const tab = el('button', 'tab ' + cls, title);
+    tab.setAttribute('role', 'tab');
+    const root = el('section', 'card ' + cls);
+    root.setAttribute('role', 'tabpanel');
     const body = el('div', 'card-body');
-    root.append(head, body);
+    root.append(body);
     const card = {
-      root, body, summary: head.querySelector('.cs'),
-      set: (open) => { root.classList.toggle('collapsed', !open); card.open = open; this._syncCardsOpen(); },
-      open: true,
+      root, body, tab, open: false,
+      set: (open) => {
+        if (open) for (const c of this.cards) if (c !== card && c.open) this._show(c, false);
+        this._show(card, open);
+        this.root.classList.toggle('card-open', this.cards.some((c) => c.open));
+        // @ts-expect-error untyped JS (checkJs): array spread / ad-hoc property
+        if (this.onLayout) this.onLayout();
+      },
     };
-    head.onclick = () => {
-      const open = !card.open;
-      if (open && window.matchMedia('(max-width: 760px)').matches) this.cards.forEach((c) => c !== card && c.set(false));
-      card.set(open);
-      head.blur();
-    };
+    this._show(card, false);
+    tab.onclick = () => { this.toggleTab(i); tab.blur(); };
+    this.tabs.append(tab);
     this.cards.push(card);
     return card;
   }
 
-  _syncCardsOpen() {
-    this.root.classList.toggle('card-open', this.cards.some((c) => c.open));
-    // @ts-expect-error untyped JS (checkJs): array spread / ad-hoc property
-    if (this.onLayout) this.onLayout();
+  _show(card, open) {
+    card.open = open;
+    card.root.classList.toggle('hidden', !open);
+    card.tab.classList.toggle('on', open);
+    card.tab.setAttribute('aria-selected', String(open));
+  }
+
+  showTab(i) { this.cards[i].set(true); }
+  /** Close it if it is the open one. */
+  toggleTab(i) { this.cards[i].set(!this.cards[i].open); }
+  nextTab() { this.showTab((this.cards.findIndex((c) => c.open) + 1) % this.cards.length); }
+
+  /** Main action of the open tab, for Enter and RT. */
+  go() {
+    if (this.recCard.open) this.actions.autopilot();
+    else if (this.buildCard.open) {
+      if (!this.buildKey) this.actions.selectStructure('pyramid');
+      this.actions.startBuild();
+    } else if (this.chalCard.open) this.actions.startChallenge(this.shape);
   }
 
   _buildRecorder(col) {
@@ -182,7 +219,7 @@ export class UI {
       btns.append(b);
       return b;
     };
-    this.btnRec = mk('rb rb-rec', 'Record', 'C', actions.record);
+    this.btnRec = mk('rb go rb-rec', 'Record', 'C', actions.record);
     this.btnAuto = mk('rb', 'Autopilot', 'P', () => (this.rec.replaying ? actions.stopReplay() : actions.autopilot()));
     this.btnReset = mk('rb', 'Reset scene', 'X', actions.reset);
     this.lblRec = this.btnRec.querySelector('.lbl');
@@ -221,7 +258,8 @@ export class UI {
     this.btnClear = small('Clear', actions.clearRecording);
     this.note = el('div', 'note');
 
-    body.append(this.stateEl, btns, scrub, opts, io, this.note, file);
+    this.heat = instrument(296, 70);
+    body.append(this.stateEl, this.heat.c, scrub, btns, opts, io, this.note, file);
     col.append(card.root);
   }
 
@@ -230,16 +268,17 @@ export class UI {
     const card = this.chalCard = this._card('chal', 'Challenge');
     const body = card.body;
 
-    const pick = el('div', 'seg shapes');
+    this.chalArt = instrument(296, 128);
+    const pick = el('div', 'picks two');
     this.shapeBtns = Object.entries(SHAPES).map(([key, s]) => {
-      const b = el('button', key === this.shape ? 'on' : '', s.label);
-      b.onclick = () => { this.shape = key; this.shapeBtns.forEach((x) => x.b.classList.toggle('on', x.key === key)); b.blur(); };
+      const b = el('button', key === this.shape ? 'pick on' : 'pick', `${shapeIcon(s.slots)}<span>${s.label}</span>`);
+      b.onclick = () => { this.setShape(key); b.blur(); };
       pick.append(b);
       return { key, b };
     });
 
     const btns = el('div', 'chal-btns');
-    this.btnStart = el('button', 'rb', 'Start');
+    this.btnStart = el('button', 'rb go', 'Start');
     this.btnStart.onclick = () => { actions.startChallenge(this.shape); this.btnStart.blur(); };
     this.btnStop = el('button', 'rb', 'Cancel');
     this.btnStop.onclick = () => { actions.cancelChallenge(); this.btnStop.blur(); };
@@ -254,7 +293,7 @@ export class UI {
     this.cbEl = this.chalStats.querySelector('.cb');
     this.chalNote = el('div', 'note', 'Build the ghost shape with the blocks.');
 
-    body.append(pick, btns, this.chalStats, this.chalNote);
+    body.append(this.chalArt.c, pick, this.chalStats, btns, this.chalNote);
     col.append(card.root);
   }
 
@@ -263,13 +302,18 @@ export class UI {
     const card = this.buildCard = this._card('build', 'Auto-Build');
     const body = card.body;
 
-    this.buildSel = el('select', 'sel');
-    this.buildSel.innerHTML = '<option value="">Choose a structure\u2026</option>' +
-      Object.entries(STRUCTURES).map(([k, s]) => `<option value="${k}">${s.label}</option>`).join('');
-    this.buildSel.onchange = () => { actions.selectStructure(this.buildSel.value); this.buildSel.blur(); };
+    this.buildArt = instrument(296, 150);
+    this.buildKey = '';
+    const pick = el('div', 'picks');
+    this.buildBtns = Object.keys(STRUCTURES).map((key) => {
+      const b = el('button', 'pick', `${shapeIcon(STRUCTURES[key].slots)}<span>${shortLabel(key)}</span>`);
+      b.onclick = () => { actions.selectStructure(key); b.blur(); };
+      pick.append(b);
+      return { key, b };
+    });
 
     const btns = el('div', 'chal-btns');
-    this.btnBuild = el('button', 'rb rb-go', 'Auto-Build');
+    this.btnBuild = el('button', 'rb go', 'Build it');
     this.btnBuild.onclick = () => { actions.startBuild(); this.btnBuild.blur(); };
     this.btnBuildStop = el('button', 'rb', 'Cancel <kbd class="esc">Esc</kbd>');
     this.btnBuildStop.onclick = () => { actions.cancelBuild(); this.btnBuildStop.blur(); };
@@ -282,41 +326,48 @@ export class UI {
     this.buildPhase = this.buildLine.querySelector('span');
     this.buildNote = el('div', 'note');
 
-    body.append(this.buildSel, btns, this.buildProg, this.buildLine, this.buildNote);
+    body.append(this.buildArt.c, pick, this.buildLine, this.buildProg, btns, this.buildNote);
     col.append(card.root);
   }
 
-  _buildHint() {
-    const hint = el('aside', 'glass hint');
-    hint.innerHTML = `
-      <div class="hcol" data-mode="cartesian">
-        <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>Move on table</span></div>
-        <div><kbd>R</kbd><kbd>F</kbd><span>Raise / lower</span></div>
-        <div><kbd>Q</kbd><kbd>E</kbd><span>Rotate wrist</span></div>
-      </div>
-      <div class="hcol">
-        <div><kbd>Space</kbd><span>Open / close gripper</span></div>
-        <div><kbd>Shift</kbd><span>Fine motion</span></div>
-        <div><kbd>M</kbd><span>Cartesian / Joints</span></div>
-      </div>
-      <div class="hcol">
-        <div><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><span>Camera presets</span></div>
-        <div><kbd>O</kbd><span>Auto-orbit</span></div>
-        <div><kbd>K</kbd><span>Sound</span></div>
-      </div>
-      <div class="hcol">
-        <div><kbd>C</kbd><span>Record / stop</span></div>
-        <div><kbd>P</kbd><span>Autopilot / pause</span></div>
-        <div><kbd>[</kbd><kbd>]</kbd><span>Replay speed</span></div>
-      </div>
-      <div class="hcol">
-        <div><kbd>X</kbd><span>Reset scene</span></div>
-        <div><kbd>T</kbd><span>Replay trail</span></div>
-        <div><kbd>H</kbd><span>Clean mode</span></div>
-        <div><kbd>Esc</kbd><span>Cancel Auto-Build</span></div>
-      </div>`;
-    this.root.append(hint);
-    this.hint = hint;
+  /** Key list. The controller column appears while a controller is connected. */
+  _buildControls(col) {
+    const card = this._card('keys', 'Controls');
+    const kb = (keys) => keys.map((k) => `<kbd>${k}</kbd>`).join('');
+    const pad = (keys) => keys.map(([label, id]) => `<kbd ${typeof id === 'number' ? 'data-btn' : 'data-pad'}="${id}">${label}</kbd>`).join('');
+    const row = ([label, keys, btns = [], mode = '']) =>
+      `<div class="krow"${mode && ` data-mode="${mode}"`}><span>${label}</span><span class="k">${kb(keys)}</span><span class="p">${pad(btns)}</span></div>`;
+    const group = (title, rows) => `<h3>${title}</h3>${rows.map(row).join('')}`;
+    const hint = this.hint = el('div', 'hint');
+    hint.innerHTML = `<div class="krow khead"><span></span><span class="k">Keyboard</span><span class="p pads">Controller</span></div>` +
+      group('Move', [
+        ['Across the table', ['W', 'A', 'S', 'D'], [['L stick', 'left']], 'cartesian'],
+        ['Raise / lower', ['R', 'F'], [['R stick \u2195', 'right']], 'cartesian'],
+        ['Rotate wrist', ['Q', 'E'], [['R stick \u2194', 'right']], 'cartesian'],
+        ['Gripper', ['Space'], [['A', 0]]],
+        ['Fine motion', ['Shift'], [['LB', 4], ['RB', 5]]],
+        ['Cartesian / Joints', ['M'], [['Y', 3]]],
+      ]) +
+      group('Run', [
+        ['Record / stop', ['C'], [['Menu', 9]]],
+        ['Replay / pause', ['P'], [['X', 2]]],
+        ['Replay speed', ['[', ']']],
+        ['Start open panel', ['Enter'], [['RT', 7]]],
+        ['Cancel Auto-Build', ['Esc'], [['B', 1]]],
+        ['Reset scene', ['X'], [['Hold View', 8]]],
+      ]) +
+      group('View', [
+        ['Panels', ['4', '5', '6', '7'], [['\u25bc', 13]]],
+        ['Cameras', ['1', '2', '3'], [['\u25c0', 14], ['\u25b2', 12], ['\u25b6', 15]]],
+        ['Orbit camera', ['Drag'], [['LT', 6], ['R stick', 'right']]],
+        ['Clean / show UI', ['H']],
+        ['This list', ['/']],
+      ]);
+    card.body.append(hint);
+    col.append(card.root);
+    this.padBtns = [...hint.querySelectorAll('[data-btn]')].map((k) => ({ k, i: Number(k.getAttribute('data-btn')) }));
+    this.padLeft = hint.querySelector('[data-pad=left]');
+    this.padRight = [...hint.querySelectorAll('[data-pad=right]')];
   }
 
   _buildSuccess() {
@@ -345,21 +396,45 @@ export class UI {
     this.hint.classList.toggle('joints', joints);
   }
 
+  /** Show the controller column of the key list, only while a controller is connected. */
+  setPad(on) { this.hint.classList.toggle('has-pad', on); }
+
+  /** Light up the hint keys that are pressed on the controller. */
+  updatePad(pad) {
+    if (!pad.connected) return;
+    for (const { k, i } of this.padBtns) setClass(k, 'down', !!pad.held[i]);
+    const s = pad.sticks;
+    setClass(this.padLeft, 'down', s.fwd !== 0 || s.side !== 0);
+    const [lift, yaw, look] = this.padRight;
+    setClass(lift, 'down', s.lift !== 0);
+    setClass(yaw, 'down', s.yaw !== 0);
+    setClass(look, 'down', pad.look.x !== 0 || pad.look.y !== 0);
+  }
+
   setOrbit(on) { this.btnOrbit.classList.toggle('active', on); }
   setTrail(on) { this.btnTrail.classList.toggle('active', on); }
+  setQuality(q) { this.btnQuality.classList.toggle('active', q === 'high'); }
   setSound(on) { this.btnSound.classList.toggle('active', on); }
-  setHint(visible) { this.hint.classList.toggle('hidden', !visible); this.btnHint.classList.toggle('active', visible); }
   setClean(clean) { this.root.classList.toggle('clean', clean); }
   setPreset(name) { this.presetBtns.forEach(({ name: n, b }) => b.classList.toggle('on', n === name)); }
 
   notify(text, kind = '') {
     this.note.textContent = text;
     this.note.className = 'note ' + kind;
+    this._toast(text, kind);
+  }
+
+  /** Short message at the top, readable whichever tab is open. */
+  _toast(text, kind) {
+    clearTimeout(this._toastTimer);
+    this.toast.textContent = text || this.toast.textContent;
+    this.toast.className = `toast ${kind} ${text ? 'show' : ''}`;
+    if (text) this._toastTimer = setTimeout(() => this.toast.classList.remove('show'), 3200);
   }
 
   setShape(key) { this.shape = key; this.shapeBtns.forEach((x) => x.b.classList.toggle('on', x.key === key)); }
 
-  setBuildKey(key) { this.buildSel.value = key || ''; }
+  setBuildKey(key) { this.buildKey = key || ''; this.buildBtns.forEach((x) => x.b.classList.toggle('on', x.key === key)); }
   buildMsg(text) { this.buildNote.textContent = text; this.buildNote.className = 'note warn'; }
 
   chalMsg(text) { this.chalNote.textContent = text; }
@@ -374,7 +449,7 @@ export class UI {
 
   /* ---------- per frame ---------- */
 
-  update(stack, chal, build) {
+  update(stack, chal, build, blocks) {
     const arm = this.arm, joints = arm.mode === 'joints';
 
     this.rows.forEach((r, i) => {
@@ -400,6 +475,41 @@ export class UI {
     this._updateRecorder();
     this._updateChallenge(chal);
     this._updateBuild(build);
+
+    const live = this.rec.recording ? 'rec' : this.rec.replaying || build.running ? 'auto' : 'idle';
+    setText(this.liveLbl, this.rec.recording ? 'Recording' : this.rec.replaying ? 'Autopilot' : build.running ? 'Building' : 'Ready');
+    if (this._live !== live) { this._live = live; this.liveEl.className = `status ${live}`; }
+
+    // instruments: 20 redraws a second are plenty
+    const now = performance.now() / 1000;
+    if (now - this._traceAt >= TRACE_EVERY) {
+      if (!this._traceAt) this.traceBuf.fill(f.pos.y);
+      this._traceAt = now;
+      this.traceBuf[this.traceHead] = f.pos.y;
+      this.traceHead = (this.traceHead + 1) % TRACE_N;
+    }
+    if (now - this._drawAt >= 0.05) { this._drawAt = now; this._drawInstruments(f, blocks, chal, build); }
+  }
+
+  _drawInstruments(f, blocks, chal, build) {
+    drawRadar(this.radar, this.arm, f.pos, blocks);
+    drawTrace(this.trace, this.traceBuf, this.traceHead, 0.85);
+    if (this.recCard.open) {
+      const r = this.rec, steps = r.recording ? r.step : r.totalSteps;
+      if (!r.data || !steps) { this._levels = null; this._levelsKey = null; }
+      else if (this._levelsKey !== r.data.snapshot || this._levelsSteps !== steps) {
+        this._levelsKey = r.data.snapshot; this._levelsSteps = steps;
+        this._levels = activity(r.data.events, steps);
+      }
+      drawActivity(this.heat, this._levels, r.recording ? 1 : r.step / Math.max(1, steps));
+    }
+    if (this.buildCard.open) {
+      const s = STRUCTURES[this.buildKey];
+      drawShape(this.buildArt, s && s.slots, build.state === 'idle' ? null : build.filled, build.running ? build.index : -1, VIOLET);
+    }
+    if (this.chalCard.open) {
+      drawShape(this.chalArt, SHAPES[this.shape].slots, chal.active ? chal.slots.map((x) => x.matched) : null, -1, SKY);
+    }
   }
 
   _updateRecorder() {
@@ -412,9 +522,9 @@ export class UI {
     const total = rec ? r.step : r.totalSteps;
     const clock = `${fmtClock(r.step)} / ${fmtClock(total)}`;
     setText(this.timeEl, clock);
-    setText(this.recCard.summary, rec || rep ? `${label} ${fmtClock(r.step)}` : r.hasData ? fmtClock(total) : '');
 
     setClass(this.btnRec, 'on', rec);
+    setClass(this.recCard.tab, 'running', rec || rep);
     setText(this.lblRec, rec ? 'Stop' : 'Record');
     this.btnRec.disabled = rep;
     this.btnAuto.disabled = rec || !r.hasData;
@@ -436,29 +546,27 @@ export class UI {
   }
 
   _updateBuild(a) {
-    const running = a.running, rep = this.rec.replaying, has = !!this.buildSel.value;
+    const running = a.running, rep = this.rec.replaying, has = !!this.buildKey;
     this.btnBuild.disabled = running || !has || rep;
     this.btnBuildStop.disabled = !running;
-    this.buildSel.disabled = running;
+    for (const { b } of this.buildBtns) b.disabled = running;
     const n = a.total, k = a.index;
-    let title = '', phase = '', frac = 0, summary = '';
+    let title = '', phase = '', frac = 0;
     if (running) {
       title = `Block ${Math.min(n, k + 1)} of ${n}`; phase = a.phase;
       frac = a.filled.filter(Boolean).length / Math.max(1, n);
-      summary = `${Math.min(n, k + 1)}/${n}`;
     } else if (a.state === 'done') {
-      title = 'Complete'; phase = `built in ${fmtTime(a.time)}`; frac = 1; summary = 'Done';
+      title = 'Complete'; phase = `built in ${fmtTime(a.time)}`; frac = 1;
     } else if (a.state === 'failed' || a.state === 'cancelled') {
       title = a.state === 'failed' ? 'Stopped' : 'Cancelled'; phase = a.message;
-      frac = a.filled.filter(Boolean).length / Math.max(1, n); summary = a.state === 'failed' ? 'Stopped' : '';
+      frac = a.filled.filter(Boolean).length / Math.max(1, n);
     }
     setText(this.buildTitle, title);
     setText(this.buildPhase, phase);
-    setText(this.buildCard.summary, summary);
     const w = `${(frac * 100).toFixed(0)}%`;
     if (this.buildBar._w !== w) { this.buildBar._w = w; this.buildBar.style.width = w; }
-    setClass(this.buildCard.root, 'running', running);
-    setClass(this.buildCard.root, 'complete', a.state === 'done');
+    setClass(this.buildCard.tab, 'running', running);
+    setClass(this.buildCard.tab, 'complete', a.state === 'done');
     setClass(this.buildNote, 'err', a.state === 'failed');
     if (a.state === 'failed') setText(this.buildNote, a.message);
     this.panel.classList.toggle('locked', rep || running);
@@ -472,8 +580,7 @@ export class UI {
     setText(this.cmEl, active ? `${c.matched}/${c.total}` : '–');
     const best = c.bestTime;
     setText(this.cbEl, best === undefined ? '–' : fmtTime(best));
-    setText(this.chalCard.summary, active ? `${fmtTime(c.time)} · ${c.matched}/${c.total}` : '');
-    setClass(this.chalCard.root, 'running', active && !c.done);
-    setClass(this.chalCard.root, 'complete', c.done);
+    setClass(this.chalCard.tab, 'running', active && !c.done);
+    setClass(this.chalCard.tab, 'complete', c.done);
   }
 }
